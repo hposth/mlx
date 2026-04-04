@@ -93,6 +93,22 @@ struct MlxRingBuffer {
     }
 };
 
+// Maps mspRet codes to human-readable strings. Kept inline so unit tests can
+// call it without linking against mlxlib.dll.
+inline const char* mlxusb_strerror_impl(mspRet code) {
+    switch (code) {
+        case MSP_RET_OK:            return "OK";
+        case MSP_RET_ERROR:         return "USB error or device not found";
+        case MSP_RET_TIMEOUT:       return "Timeout";
+        case MSP_RET_INVALID_PARAM: return "Invalid parameter (null handle or buffer)";
+        case MSP_RET_NOT_SUPPORTED: return "Not supported";
+        case MSP_RET_NO_MEMORY:     return "Out of memory";
+        case MSP_RET_BUSY:          return "No frame available";
+        case MSP_RET_UNKNOWN_ERROR: return "Unknown error";
+        default:                    return "Unrecognized error code";
+    }
+}
+
 // Assembles pairs of interleaved subpages into complete mlxusb_frame_t frames.
 // Validates magic, CRC, and sequence continuity; drops corrupt or out-of-order packets.
 struct FrameAssembler {

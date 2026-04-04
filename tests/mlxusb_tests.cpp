@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <cmath>
+#include <cstring>
 #include <windows.h>
 #include "../mlxusb.h"
 #include "../mlxusb_impl.h"
@@ -245,6 +246,19 @@ TEST_F(AssemblerTest, SequenceGapResetState) {
     mlxusb_frame_t out = {};
     ASSERT_TRUE(rb_.pop(out));
     EXPECT_EQ(out.seq, 6u);  // built from w1+w2, not w0+w2
+}
+
+TEST(StrerrorTest, AllCodesReturnNonNull) {
+    for (int code = 0; code <= 7; code++) {
+        const char* s = mlxusb_strerror_impl(static_cast<mspRet>(code));
+        EXPECT_NE(s, nullptr) << "code=" << code;
+        EXPECT_GT(strlen(s), 0u) << "code=" << code;
+    }
+}
+
+TEST(StrerrorTest, UnknownCodeReturnsFallback) {
+    const char* s = mlxusb_strerror_impl(static_cast<mspRet>(99));
+    EXPECT_NE(s, nullptr);
 }
 
 int main(int argc, char** argv) {

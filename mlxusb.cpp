@@ -239,9 +239,22 @@ MLXLIB_API mspRet mlxusb_stop(void* handle) {
     return MSP_RET_OK;
 }
 
-MLXLIB_API mspRet mlxusb_dequeue_frame(
-        void* /*handle*/, uint16_t* /*pixels*/, float* /*ta*/, uint16_t* /*seq*/) {
-    return MSP_RET_BUSY;  // implemented in Task 9
+MLXLIB_API mspRet mlxusb_dequeue_frame(void*     handle,
+                                        uint16_t* pixels,
+                                        float*    ta,
+                                        uint16_t* seq) {
+    if (!handle || !pixels || !ta || !seq)
+        return MSP_RET_INVALID_PARAM;
+    auto* drv = static_cast<MlxUsbDriver*>(handle);
+    if (drv->error_)
+        return MSP_RET_ERROR;
+    mlxusb_frame_t frame;
+    if (!drv->ring_.pop(frame))
+        return MSP_RET_BUSY;
+    memcpy(pixels, frame.pixels, sizeof(frame.pixels));
+    *ta  = frame.ta;
+    *seq = frame.seq;
+    return MSP_RET_OK;
 }
 
 MLXLIB_API mspRet mlxusb_last_error(void) {
@@ -249,17 +262,7 @@ MLXLIB_API mspRet mlxusb_last_error(void) {
 }
 
 MLXLIB_API const char* mlxusb_strerror(mspRet code) {
-    switch (code) {
-        case MSP_RET_OK:            return "OK";
-        case MSP_RET_ERROR:         return "USB error or device not found";
-        case MSP_RET_TIMEOUT:       return "Timeout";
-        case MSP_RET_INVALID_PARAM: return "Invalid parameter (null handle or buffer)";
-        case MSP_RET_NOT_SUPPORTED: return "Not supported";
-        case MSP_RET_NO_MEMORY:     return "Out of memory";
-        case MSP_RET_BUSY:          return "No frame available";
-        case MSP_RET_UNKNOWN_ERROR: return "Unknown error";
-        default:                    return "Unrecognized error code";
-    }
+    return mlxusb_strerror_impl(code);
 }
 
 } // extern "C"
