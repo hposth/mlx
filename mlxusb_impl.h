@@ -92,3 +92,59 @@ struct MlxRingBuffer {
         return true;
     }
 };
+
+// Assembles pairs of interleaved subpages into complete mlxusb_frame_t frames.
+// Validates magic, CRC, and sequence continuity; drops corrupt or out-of-order packets.
+struct FrameAssembler {
+    uint16_t lut_[2][384];
+    uint8_t  subpage_buf_[2][MLXUSB_WIRE_SIZE];
+    bool     subpage_valid_[2];
+    uint16_t last_seq_;
+    bool     first_packet_;
+
+    void init() {
+        mlxusb_compute_lut(lut_);
+        subpage_valid_[0] = subpage_valid_[1] = false;
+        first_packet_ = true;
+        last_seq_     = 0;
+    }
+
+    void process(const uint8_t* buf, MlxRingBuffer& ring) {
+        const mlxusb_wire_t* wire = reinterpret_cast<const mlxusb_wire_t*>(buf);
+
+        if (wire->magic[0] != MLXUSB_MAGIC_0 || wire->magic[1] != MLXUSB_MAGIC_1)
+            return;
+
+        uint16_t computed = mlxusb_crc16(buf + 2, 776);
+        if (computed != wire->crc)
+            return;
+
+        uint8_t sp = wire->subpage_id;
+        if (sp > 1) return;
+
+        if (!first_packet_) {
+            uint16_t expected = static_cast<uint16_t>(last_seq_ + 1u);
+            if (wire->seq != expected)
+                subpage_valid_[0] = subpage_valid_[1] = false;
+        }
+        first_packet_ = false;
+        last_seq_     = wire->seq;
+
+        memcpy(subpage_buf_[sp], buf, MLXUSB_WIRE_SIZE);
+        subpage_valid_[sp] = true;
+
+        if (subpage_valid_[0] && subpage_valid_[1]) {
+            mlxusb_frame_t frame;
+            frame.seq = wire->seq;
+            frame.ta  = mlxusb_fp16_to_float(wire->ta_fp16);
+            for (int s = 0; s < 2; s++) {
+                const mlxusb_wire_t* sw =
+                    reinterpret_cast<const mlxusb_wire_t*>(subpage_buf_[s]);
+                for (int i = 0; i < 384; i++)
+                    frame.pixels[lut_[s][i]] = sw->pixels[i];
+            }
+            ring.push(frame);
+            subpage_valid_[0] = subpage_valid_[1] = false;
+        }
+    }
+};

@@ -159,6 +159,94 @@ TEST_F(RingBufferTest, PushToCapacity) {
     EXPECT_FALSE(rb.pop(out));
 }
 
+// Builds a valid wire_t with correct CRC and distinct pixel values.
+static void make_wire(mlxusb_wire_t* w, uint8_t subpage_id, uint16_t seq) {
+    memset(w, 0, sizeof(*w));
+    w->magic[0]   = MLXUSB_MAGIC_0;
+    w->magic[1]   = MLXUSB_MAGIC_1;
+    w->version    = MLXUSB_VERSION;
+    w->subpage_id = subpage_id;
+    w->seq        = seq;
+    w->length     = MLXUSB_PAYLOAD_LEN;
+    w->ta_fp16    = 0x3C00;  // 1.0
+    for (int i = 0; i < 384; i++)
+        w->pixels[i] = static_cast<uint16_t>(subpage_id * 1000 + i);
+    const uint8_t* raw = reinterpret_cast<const uint8_t*>(w);
+    w->crc = mlxusb_crc16(raw + 2, 776);
+}
+
+class AssemblerTest : public ::testing::Test {
+protected:
+    FrameAssembler asm_;
+    MlxRingBuffer  rb_;
+    void SetUp()    override { asm_.init(); rb_.init(); }
+    void TearDown() override { rb_.destroy(); }
+};
+
+TEST_F(AssemblerTest, BadMagicRejected) {
+    mlxusb_wire_t w;
+    make_wire(&w, 0, 0);
+    w.magic[0] = 0xFF;
+    asm_.process(reinterpret_cast<uint8_t*>(&w), rb_);
+    mlxusb_frame_t out = {};
+    EXPECT_FALSE(rb_.pop(out));
+}
+
+TEST_F(AssemblerTest, BadCrcRejected) {
+    mlxusb_wire_t w;
+    make_wire(&w, 0, 0);
+    w.crc ^= 0x0001;
+    asm_.process(reinterpret_cast<uint8_t*>(&w), rb_);
+    mlxusb_frame_t out = {};
+    EXPECT_FALSE(rb_.pop(out));
+}
+
+TEST_F(AssemblerTest, SingleSubpageNoFrame) {
+    mlxusb_wire_t w;
+    make_wire(&w, 0, 0);
+    asm_.process(reinterpret_cast<uint8_t*>(&w), rb_);
+    mlxusb_frame_t out = {};
+    EXPECT_FALSE(rb_.pop(out));
+}
+
+TEST_F(AssemblerTest, TwoSubpagesProduceFrame) {
+    mlxusb_wire_t w0, w1;
+    make_wire(&w0, 0, 0);
+    make_wire(&w1, 1, 1);
+    asm_.process(reinterpret_cast<uint8_t*>(&w0), rb_);
+    asm_.process(reinterpret_cast<uint8_t*>(&w1), rb_);
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb_.pop(out));
+    EXPECT_EQ(out.seq, 1u);
+    EXPECT_NEAR(out.ta, 1.0f, 0.01f);
+}
+
+TEST_F(AssemblerTest, PixelsCorrectlyInterleaved) {
+    mlxusb_wire_t w0, w1;
+    make_wire(&w0, 0, 0);
+    make_wire(&w1, 1, 1);
+    asm_.process(reinterpret_cast<uint8_t*>(&w0), rb_);
+    asm_.process(reinterpret_cast<uint8_t*>(&w1), rb_);
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb_.pop(out));
+    EXPECT_EQ(out.pixels[0], 0u);      // (0,0) sp0 pixel 0: 0*1000+0=0
+    EXPECT_EQ(out.pixels[1], 1000u);   // (0,1) sp1 pixel 0: 1*1000+0=1000
+    EXPECT_EQ(out.pixels[2], 1u);      // (0,2) sp0 pixel 1: 0*1000+1=1
+}
+
+TEST_F(AssemblerTest, SequenceGapResetState) {
+    mlxusb_wire_t w0, w1, w2;
+    make_wire(&w0, 0, 0);
+    make_wire(&w1, 0, 5);  // gap: seq jumps 0->5 -> reset
+    make_wire(&w2, 1, 6);
+    asm_.process(reinterpret_cast<uint8_t*>(&w0), rb_);  // sp0 seq=0 stored
+    asm_.process(reinterpret_cast<uint8_t*>(&w1), rb_);  // gap, reset, sp0 seq=5 stored
+    asm_.process(reinterpret_cast<uint8_t*>(&w2), rb_);  // sp1 seq=6, frame complete
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb_.pop(out));
+    EXPECT_EQ(out.seq, 6u);  // built from w1+w2, not w0+w2
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
