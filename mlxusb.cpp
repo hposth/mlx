@@ -5,6 +5,7 @@
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <string>
+#include <cwctype>
 
 #pragma comment(lib, "winusb.lib")
 #pragma comment(lib, "setupapi.lib")
@@ -46,8 +47,9 @@ private:
 // ─── Device enumeration ──────────────────────────────────────────────────────
 
 bool MlxUsbDriver::open() {
-    char match[32];
-    snprintf(match, sizeof(match), "vid_%04x&pid_%04x", TARGET_VID, TARGET_PID);
+    // VID/PID substring to match in the device path (Unicode project → wchar_t)
+    wchar_t match[32];
+    swprintf_s(match, L"vid_%04x&pid_%04x", TARGET_VID, TARGET_PID);
 
     // Enumerate all present WinUSB device interfaces
     GUID winusb_guid = {0xDEE824EF, 0x729B, 0x4A0E,
@@ -77,16 +79,16 @@ bool MlxUsbDriver::open() {
             continue;
         }
 
-        std::string path(detail->DevicePath);
+        std::wstring path(detail->DevicePath);
         delete[] reinterpret_cast<uint8_t*>(detail);
 
-        // Match VID/PID substring in device path (always lower-case on Windows)
-        std::string lower = path;
-        for (auto& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-        if (lower.find(match) == std::string::npos)
+        // Device paths are already lower-case on Windows; tolower is belt-and-suspenders
+        std::wstring lower = path;
+        for (auto& c : lower) c = static_cast<wchar_t>(towlower(c));
+        if (lower.find(match) == std::wstring::npos)
             continue;
 
-        device_ = CreateFileA(path.c_str(),
+        device_ = CreateFileW(path.c_str(),
             GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             nullptr, OPEN_EXISTING,
