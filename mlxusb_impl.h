@@ -17,3 +17,30 @@ inline uint16_t mlxusb_crc16(const uint8_t* data, uint32_t len) {
     }
     return crc;
 }
+
+// Converts an IEEE 754 float16 (half precision) value to float32.
+// float16: 1 sign bit, 5 exponent bits (bias=15), 10 mantissa bits.
+inline float mlxusb_fp16_to_float(uint16_t h) {
+    uint32_t s =  (h & 0x8000u) << 16;
+    uint32_t e =  (h & 0x7C00u) >> 10;
+    uint32_t m =  (h & 0x03FFu);
+    uint32_t f;
+    if (e == 0) {
+        if (m == 0) {
+            f = s;  // signed zero
+        } else {
+            // Subnormal: normalize
+            e = 1;
+            while (!(m & 0x400u)) { m <<= 1; e--; }
+            m &= 0x3FFu;
+            f = s | ((e + 127u - 15u) << 23) | (m << 13);
+        }
+    } else if (e == 31) {
+        f = s | 0x7F800000u | (m << 13);  // Inf or NaN
+    } else {
+        f = s | ((e + 127u - 15u) << 23) | (m << 13);
+    }
+    float result;
+    memcpy(&result, &f, sizeof(result));
+    return result;
+}
