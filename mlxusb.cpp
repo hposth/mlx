@@ -37,9 +37,9 @@ struct MlxUsbDriver {
 
     bool open();
     void close();
+    static DWORD WINAPI reader_thread(LPVOID param);  // CreateThread callback
 
 private:
-    static DWORD WINAPI reader_thread(LPVOID param);
     void run();
 };
 
@@ -130,14 +130,59 @@ void MlxUsbDriver::close() {
     ring_.destroy();
 }
 
-// ─── Reader thread (stubs — implemented in Task 8) ──────────────────────────
+// ─── Reader thread ───────────────────────────────────────────────────────────
 
 DWORD WINAPI MlxUsbDriver::reader_thread(LPVOID param) {
     static_cast<MlxUsbDriver*>(param)->run();
     return 0;
 }
 
-void MlxUsbDriver::run() { /* Task 8 */ }
+void MlxUsbDriver::run() {
+    // Queue all N_TRANSFERS reads before entering the wait loop
+    for (int i = 0; i < N_TRANSFERS; i++) {
+        memset(&slots_[i].ov, 0, sizeof(OVERLAPPED));
+        slots_[i].ov.hEvent = io_events_[i];
+        WinUsb_ReadPipe(winusb_, BULK_IN_EP,
+                        slots_[i].buf, MLXUSB_WIRE_SIZE,
+                        &slots_[i].transferred, &slots_[i].ov);
+        // ERROR_IO_PENDING is expected and normal
+    }
+
+    HANDLE wait_handles[N_TRANSFERS + 1];
+    for (int i = 0; i < N_TRANSFERS; i++) wait_handles[i] = io_events_[i];
+    wait_handles[N_TRANSFERS] = stop_event_;
+
+    while (true) {
+        DWORD w = WaitForMultipleObjects(
+            N_TRANSFERS + 1, wait_handles, FALSE, INFINITE);
+
+        if (w == WAIT_OBJECT_0 + N_TRANSFERS)
+            break;  // stop event signalled
+
+        if (w < WAIT_OBJECT_0 || w >= WAIT_OBJECT_0 + N_TRANSFERS) {
+            error_ = true;
+            break;
+        }
+
+        int i = static_cast<int>(w - WAIT_OBJECT_0);
+        ULONG transferred = 0;
+        BOOL ok = GetOverlappedResult(device_, &slots_[i].ov, &transferred, FALSE);
+        if (!ok || transferred != MLXUSB_WIRE_SIZE) {
+            error_ = true;
+            break;
+        }
+
+        assembler_.process(slots_[i].buf, ring_);
+
+        // Re-queue this slot immediately to keep N transfers in flight
+        ResetEvent(io_events_[i]);
+        memset(&slots_[i].ov, 0, sizeof(OVERLAPPED));
+        slots_[i].ov.hEvent = io_events_[i];
+        WinUsb_ReadPipe(winusb_, BULK_IN_EP,
+                        slots_[i].buf, MLXUSB_WIRE_SIZE,
+                        &slots_[i].transferred, &slots_[i].ov);
+    }
+}
 
 // ─── C API ───────────────────────────────────────────────────────────────────
 
@@ -159,12 +204,39 @@ MLXLIB_API void mlxusb_close(void* handle) {
     delete drv;
 }
 
-MLXLIB_API mspRet mlxusb_start(void* /*handle*/) {
-    return MSP_RET_OK;  // implemented in Task 8
+MLXLIB_API mspRet mlxusb_start(void* handle) {
+    if (!handle) { tl_last_error = MSP_RET_INVALID_PARAM; return MSP_RET_INVALID_PARAM; }
+    auto* drv = static_cast<MlxUsbDriver*>(handle);
+
+    drv->stop_event_ = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    for (int i = 0; i < N_TRANSFERS; i++)
+        drv->io_events_[i] = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+
+    drv->thread_ = CreateThread(nullptr, 0,
+        MlxUsbDriver::reader_thread, drv, 0, nullptr);
+    if (!drv->thread_) {
+        tl_last_error = MSP_RET_ERROR;
+        return MSP_RET_ERROR;
+    }
+    return MSP_RET_OK;
 }
 
-MLXLIB_API mspRet mlxusb_stop(void* /*handle*/) {
-    return MSP_RET_OK;  // implemented in Task 8
+MLXLIB_API mspRet mlxusb_stop(void* handle) {
+    if (!handle) { tl_last_error = MSP_RET_INVALID_PARAM; return MSP_RET_INVALID_PARAM; }
+    auto* drv = static_cast<MlxUsbDriver*>(handle);
+    if (!drv->thread_) return MSP_RET_OK;
+
+    CancelIoEx(drv->device_, nullptr);  // unblock pending overlapped reads
+    SetEvent(drv->stop_event_);
+    WaitForSingleObject(drv->thread_, INFINITE);
+
+    CloseHandle(drv->thread_);      drv->thread_      = nullptr;
+    CloseHandle(drv->stop_event_);  drv->stop_event_  = nullptr;
+    for (int i = 0; i < N_TRANSFERS; i++) {
+        CloseHandle(drv->io_events_[i]);
+        drv->io_events_[i] = nullptr;
+    }
+    return MSP_RET_OK;
 }
 
 MLXLIB_API mspRet mlxusb_dequeue_frame(
