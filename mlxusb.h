@@ -1,6 +1,6 @@
 #pragma once
-#include "mlxlog.h"
 #include <cstdint>
+#include "mlxlog.h"
 
 #ifdef MLXLIB_EXPORTS
 #define MLXLIB_API __declspec(dllexport)
