@@ -47,6 +47,39 @@ TEST(Fp16Test, TypicalAmbient) {
     EXPECT_NEAR(mlxusb_fp16_to_float(0x4E40), 25.0f, 0.01f);
 }
 
+class LutTest : public ::testing::Test {
+protected:
+    uint16_t lut[2][384];
+    void SetUp() override { mlxusb_compute_lut(lut); }
+};
+
+TEST_F(LutTest, AllPositionsCovered) {
+    bool seen[768] = {};
+    for (int sp = 0; sp < 2; sp++)
+        for (int i = 0; i < 384; i++) {
+            ASSERT_LT(lut[sp][i], 768u) << "Out of range at sp=" << sp << " i=" << i;
+            ASSERT_FALSE(seen[lut[sp][i]]) << "Duplicate position " << lut[sp][i];
+            seen[lut[sp][i]] = true;
+        }
+    for (int p = 0; p < 768; p++)
+        EXPECT_TRUE(seen[p]) << "Position " << p << " not covered";
+}
+
+TEST_F(LutTest, CheckerboardAssignment) {
+    for (int row = 0; row < 24; row++) {
+        for (int col = 0; col < 32; col++) {
+            int expected_sp = (row + col) % 2;
+            int frame_idx   = row * 32 + col;
+            bool found = false;
+            for (int i = 0; i < 384; i++) {
+                if (lut[expected_sp][i] == frame_idx) { found = true; break; }
+            }
+            EXPECT_TRUE(found)
+                << "Pixel (" << row << "," << col << ") not in subpage " << expected_sp;
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

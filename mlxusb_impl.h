@@ -44,3 +44,16 @@ inline float mlxusb_fp16_to_float(uint16_t h) {
     memcpy(&result, &f, sizeof(result));
     return result;
 }
+
+// Precomputes a lookup table mapping each of the 384 pixels in a subpage
+// to its position in the 768-element (32x24) output frame.
+// lut[subpage_id][linear_subpage_index] = frame_pixel_index
+inline void mlxusb_compute_lut(uint16_t lut[2][384]) {
+    int idx[2] = {0, 0};
+    for (int row = 0; row < 24; row++) {
+        for (int col = 0; col < 32; col++) {
+            int sp = (row + col) % 2;
+            lut[sp][idx[sp]++] = static_cast<uint16_t>(row * 32 + col);
+        }
+    }
+}
