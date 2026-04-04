@@ -80,6 +80,56 @@ TEST_F(LutTest, CheckerboardAssignment) {
     }
 }
 
+class RingBufferTest : public ::testing::Test {
+protected:
+    MlxRingBuffer rb;
+    void SetUp()    override { rb.init(); }
+    void TearDown() override { rb.destroy(); }
+
+    mlxusb_frame_t make_frame(uint16_t seq) {
+        mlxusb_frame_t f = {};
+        f.seq = seq;
+        f.ta  = static_cast<float>(seq);
+        for (int i = 0; i < 768; i++) f.pixels[i] = seq;
+        return f;
+    }
+};
+
+TEST_F(RingBufferTest, EmptyPopReturnsFalse) {
+    mlxusb_frame_t out = {};
+    EXPECT_FALSE(rb.pop(out));
+}
+
+TEST_F(RingBufferTest, PushPopRoundtrip) {
+    rb.push(make_frame(7));
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb.pop(out));
+    EXPECT_EQ(out.seq, 7u);
+    EXPECT_FLOAT_EQ(out.ta, 7.0f);
+}
+
+TEST_F(RingBufferTest, FifoOrder) {
+    rb.push(make_frame(1));
+    rb.push(make_frame(2));
+    rb.push(make_frame(3));
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 1u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 2u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 3u);
+    EXPECT_FALSE(rb.pop(out));
+}
+
+TEST_F(RingBufferTest, OverflowDropsOldest) {
+    // Push 5 frames into a 4-slot buffer; frame 1 (oldest) is dropped
+    for (uint16_t i = 1; i <= 5; i++) rb.push(make_frame(i));
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 2u);  // 1 was dropped
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 3u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 4u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 5u);
+    EXPECT_FALSE(rb.pop(out));
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

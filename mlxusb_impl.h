@@ -57,3 +57,38 @@ inline void mlxusb_compute_lut(uint16_t lut[2][384]) {
         }
     }
 }
+
+struct MlxRingBuffer {
+    static constexpr int SLOTS = 4;
+
+    mlxusb_frame_t slots_[SLOTS];
+    int            head_ = 0;   // next write index
+    int            tail_ = 0;   // next read index
+    CRITICAL_SECTION cs_;
+
+    void init()    { InitializeCriticalSection(&cs_); }
+    void destroy() { DeleteCriticalSection(&cs_); }
+
+    // Push a frame. If the buffer is full, the oldest frame is dropped.
+    void push(const mlxusb_frame_t& frame) {
+        EnterCriticalSection(&cs_);
+        slots_[head_] = frame;
+        head_ = (head_ + 1) % SLOTS;
+        if (head_ == tail_)                     // full: drop oldest
+            tail_ = (tail_ + 1) % SLOTS;
+        LeaveCriticalSection(&cs_);
+    }
+
+    // Pop the oldest frame. Returns false if the buffer is empty.
+    bool pop(mlxusb_frame_t& out) {
+        EnterCriticalSection(&cs_);
+        if (head_ == tail_) {
+            LeaveCriticalSection(&cs_);
+            return false;
+        }
+        out  = slots_[tail_];
+        tail_ = (tail_ + 1) % SLOTS;
+        LeaveCriticalSection(&cs_);
+        return true;
+    }
+};
