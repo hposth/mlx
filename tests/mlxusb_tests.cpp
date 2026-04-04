@@ -20,7 +20,7 @@ TEST(CrcTest, WireFrameCoverage) {
     buf[1] = MLXUSB_MAGIC_1;
     buf[2] = MLXUSB_VERSION;
     uint16_t crc = mlxusb_crc16(buf + 2, 776);
-    EXPECT_NE(crc, 0u);  // non-trivial over non-zero version byte
+    EXPECT_EQ(crc, 0x7BE9u);  // CRC of 776 bytes: version=0x01, all other bytes zero
 }
 
 int main(int argc, char** argv) {
