@@ -59,7 +59,7 @@ inline void mlxusb_compute_lut(uint16_t lut[2][384]) {
 }
 
 struct MlxRingBuffer {
-    static constexpr int SLOTS = 4;
+    static constexpr int SLOTS = 5;  // sentinel strategy: usable capacity = SLOTS-1 = 4 frames
 
     mlxusb_frame_t slots_[SLOTS];
     int            head_ = 0;   // next write index

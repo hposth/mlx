@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include <windows.h>
 #include "../mlxusb.h"
 #include "../mlxusb_impl.h"
@@ -45,6 +46,23 @@ TEST(Fp16Test, Three) {
 TEST(Fp16Test, TypicalAmbient) {
     // fp16 25.0 = 0 10011 1001000000 = 0x4E40
     EXPECT_NEAR(mlxusb_fp16_to_float(0x4E40), 25.0f, 0.01f);
+}
+
+TEST(Fp16Test, Subnormal) {
+    // Smallest positive subnormal fp16: 0x0001 = 2^-24 ≈ 5.96e-8
+    EXPECT_NEAR(mlxusb_fp16_to_float(0x0001), 5.96046448e-8f, 1e-14f);
+}
+
+TEST(Fp16Test, PositiveInfinity) {
+    // fp16 +Inf = 0 11111 0000000000 = 0x7C00
+    float result = mlxusb_fp16_to_float(0x7C00);
+    EXPECT_TRUE(std::isinf(result) && result > 0.0f);
+}
+
+TEST(Fp16Test, NaN) {
+    // fp16 NaN = 0 11111 0000000001 = 0x7C01
+    float result = mlxusb_fp16_to_float(0x7C01);
+    EXPECT_TRUE(std::isnan(result));
 }
 
 class LutTest : public ::testing::Test {
@@ -127,6 +145,17 @@ TEST_F(RingBufferTest, OverflowDropsOldest) {
     ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 3u);
     ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 4u);
     ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 5u);
+    EXPECT_FALSE(rb.pop(out));
+}
+
+TEST_F(RingBufferTest, PushToCapacity) {
+    // Push exactly 4 frames (full capacity); all should survive without dropping
+    for (uint16_t i = 1; i <= 4; i++) rb.push(make_frame(i));
+    mlxusb_frame_t out = {};
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 1u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 2u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 3u);
+    ASSERT_TRUE(rb.pop(out)); EXPECT_EQ(out.seq, 4u);
     EXPECT_FALSE(rb.pop(out));
 }
 
