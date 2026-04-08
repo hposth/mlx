@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "mlxdisp": {
+      "commandName": "Project",
+      "nativeDebugging": false
+    }
+  }
+}

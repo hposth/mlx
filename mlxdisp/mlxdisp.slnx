@@ -1,0 +1,17 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="../mlxlib/csharp/MlxLibCs.csproj">
+    <BuildDependency Project="../mlxlib/mlxlib.vcxproj" />
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="../mlxlib/mlxlib.vcxproj" Id="5cbb2b8f-3125-4ae0-be88-b25ac514f803">
+    <BuildType Solution="Debug|Any CPU" Project="Release" />
+  </Project>
+  <Project Path="mlxdisp.csproj">
+    <Platform Solution="Debug|x64" Project="x64" />
+  </Project>
+</Solution>
